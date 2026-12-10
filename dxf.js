@@ -92,6 +92,9 @@
   function entPrims(e) {
     const P = [];
     switch (e.t) {
+      case 'site':
+        P.push({ k: 'line', a: e.a, b: e.b, layer: 'site', lt: 'PHANTOM' });
+        break;
       case 'line':
         P.push({ k: 'line', a: e.a, b: e.b, layer: 'line' });
         break;
@@ -211,10 +214,12 @@
     w(0, 'ENDSEC');
 
     w(0, 'SECTION'); w(2, 'TABLES');
-    w(0, 'TABLE'); w(2, 'LTYPE'); w(70, 2);
+    w(0, 'TABLE'); w(2, 'LTYPE'); w(70, 3);
     w(0, 'LTYPE'); w(2, 'CONTINUOUS'); w(70, 0); w(3, 'Solid line'); w(72, 65); w(73, 0); w(40, '0.0');
     w(0, 'LTYPE'); w(2, 'CENTER'); w(70, 0); w(3, 'Center ____ _ ____ _'); w(72, 65); w(73, 4); w(40, '1000.0');
     w(49, '600.0'); w(49, '-125.0'); w(49, '150.0'); w(49, '-125.0');
+    w(0, 'LTYPE'); w(2, 'PHANTOM'); w(70, 0); w(3, 'Phantom ____ _ _ ____ _ _'); w(72, 65); w(73, 6); w(40, '1250.0');
+    w(49, '600.0'); w(49, '-125.0'); w(49, '150.0'); w(49, '-125.0'); w(49, '150.0'); w(49, '-100.0');
     w(0, 'ENDTAB');
     w(0, 'TABLE'); w(2, 'LAYER'); w(70, layers.length + 1);
     w(0, 'LAYER'); w(2, '0'); w(70, 0); w(62, 7); w(6, 'CONTINUOUS');

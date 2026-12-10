@@ -5,10 +5,10 @@
   const $ = id => document.getElementById(id);
   const cv = $('cv'), ctx = cv.getContext('2d');
   const KEY = 'cadsaku.v1';
-  const ACI = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 4: '#4de1ff', 5: '#5c8dff', 6: '#ff6bff', 7: '#ffffff', 8: '#8a8f98', 9: '#c4c7cc' };
+  const ACI = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 4: '#4de1ff', 5: '#5c8dff', 6: '#ff6bff', 7: '#ffffff', 8: '#8a8f98', 9: '#c4c7cc', 30: '#ff8c3a' };
   const ACCENT = '#ff9f0a';
-  const CHAIN = { wall: 1, line: 1 };
-  const TWO_PT = { wall: 1, line: 1, rect: 1, grid: 1, dim: 1 };
+  const CHAIN = { wall: 1, line: 1, site: 1 };
+  const TWO_PT = { wall: 1, line: 1, site: 1, rect: 1, grid: 1, dim: 1 };
 
   /* ---------- dokumen ---------- */
   function newDoc() {
@@ -24,7 +24,8 @@
         { key: 'dim', name: 'DIMENSI', aci: 3, visible: true },
         { key: 'text', name: 'TEKS', aci: 7, visible: true },
         { key: 'line', name: 'GARIS', aci: 9, visible: true },
-        { key: 'level', name: 'LEVEL', aci: 3, visible: true }
+        { key: 'level', name: 'LEVEL', aci: 3, visible: true },
+        { key: 'site', name: 'SITE', aci: 30, visible: true }
       ],
       set: { snap: 100, ortho: true, wallT: 150, doorW: 800, winW: 1200, colW: 150, colH: 150, textH: 200 }
     };
@@ -34,6 +35,7 @@
     const raw = localStorage.getItem(KEY);
     if (raw) { const d = JSON.parse(raw); if (d && d.sheets && d.layers) doc = Object.assign(newDoc(), d); }
   } catch (e) { /* mulai dari kosong */ }
+  for (const l of newDoc().layers) if (!doc.layers.find(x => x.key === l.key)) doc.layers.push(l);   // layer baru untuk gambar lama
   const sheet = () => doc.sheets.find(s => s.id === doc.cur) || doc.sheets[0];
   const layer = k => doc.layers.find(l => l.key === k);
   function save() { try { localStorage.setItem(KEY, JSON.stringify(doc)); } catch (e) { toast('Gagal menyimpan: memori browser penuh'); } }
@@ -84,7 +86,7 @@
   function setTool(t) {
     tool = t; pend = []; cur = null; sel = null; chainW = null; cand = null; aim = null; lastTap = null; hinted = false; clearTimeout(tapT); clearTimeout(holdT);
     document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
-    $('wallJLab').hidden = t !== 'wall';
+    $('wallJLab').hidden = t !== 'wall'; $('siteLockLab').hidden = t !== 'site';
     draw();
   }
 
@@ -191,6 +193,7 @@
       chainW = w; chainRef = { a, b };
     }
     else if (tool === 'line') add({ t: 'line', a, b });
+    else if (tool === 'site') add({ t: 'site', a, b });
     else if (tool === 'rect') { if (a[0] === b[0] || a[1] === b[1]) return false; add({ t: 'rect', a, b }); }
     else if (tool === 'grid') add({ t: 'grid', a, b, label: nextGridLabel(Math.abs(b[0] - a[0]) < Math.abs(b[1] - a[1])) });
     return true;
@@ -215,12 +218,21 @@
   }
 
   /* ---------- pilih / ubah ---------- */
-  const NAMES = { wall: 'Dinding', line: 'Garis', rect: 'Kotak', door: 'Pintu', window: 'Jendela', column: 'Kolom', grid: 'As', dim: 'Dimensi', text: 'Teks', level: 'Level' };
+  const NAMES = { site: 'Garis site', wall: 'Dinding', line: 'Garis', rect: 'Kotak', door: 'Pintu', window: 'Jendela', column: 'Kolom', grid: 'As', dim: 'Dimensi', text: 'Teks', level: 'Level' };
+  /* garis site: kuncinya berlaku untuk semua garis site di lembar ini. Terkunci = tidak bisa digeser, diubah, dihapus, ditambah. */
+  const locked = e => !!(e && e.t === 'site' && sheet().siteLock);
+  const LOCK_MSG = 'Garis site terkunci. Buka kuncinya dulu.';
+  function setSiteLock(on) {
+    if (!!sheet().siteLock === !!on) return;
+    mutate(() => { sheet().siteLock = !!on; });
+    toast(on ? 'Garis site dikunci' : 'Kunci garis site dibuka');
+  }
   function moveEnt(e, o, d) {
     for (const k of ['a', 'b', 'p']) if (o[k]) e[k] = [o[k][0] + d[0], o[k][1] + d[1]];
   }
   function editSel() {
     const e = sel; if (!e) return;
+    if (locked(e)) return toast(LOCK_MSG);
     const num = (msg, cur) => { const v = prompt(msg, cur); const n = parseFloat(v); return v !== null && n > 0 ? n : null; };
     let fn = null;
     if (e.t === 'wall') { const n = num('Tebal dinding (mm):', e.th); if (n) fn = () => { e.th = n; doc.set.wallT = n; $('wallT').value = n; }; }
@@ -249,6 +261,7 @@
   }
   function delSel() {
     const e = sel; if (!e) return;
+    if (locked(e)) return toast(LOCK_MSG);
     mutate(() => { const a = sheet().ents; a.splice(a.indexOf(e), 1); }); sel = null; draw();
   }
 
@@ -309,10 +322,11 @@
     clearTimeout(tapT); clearTimeout(holdT);
     if (tool === 'select') {
       const h = hitTest(wp);
-      if (h && h === sel) drag = { orig: JSON.stringify(sel), w0: wp, moved: false };
+      if (h && h === sel) { if (locked(h)) down.lockHit = true; else drag = { orig: JSON.stringify(sel), w0: wp, moved: false }; }
       return;
     }
     if (tool === 'erase') return;
+    if (tool === 'site' && sheet().siteLock) { down = null; return toast(LOCK_MSG); }
     // menyentuh titik yang sudah terpasang: titik itu bisa digeser
     for (let i = 0; i < pend.length; i++) { const q = toScr(pend[i]); if (Math.hypot(q[0] - s[0], q[1] - s[1]) < 26) { down.grab = i; return; } }
     // belum ada titik calon: langsung ikuti jari. Sudah ada: tunggu digeser/ditahan, supaya ketuk 2x tidak menggeser titik.
@@ -349,11 +363,12 @@
     clearTimeout(holdT); aim = null;
     if (!d) return draw();
     if (tool === 'select') {
-      if (drag && drag.moved) save(); else sel = hitTest(wp);
+      if (d.lockHit && d.moved) toast(LOCK_MSG);
+      else if (drag && drag.moved) save(); else sel = hitTest(wp);
       drag = null; return draw();
     }
     if (tool === 'erase') {
-      if (!d.moved) { const h = hitTest(wp); if (h) mutate(() => { const a = sheet().ents; a.splice(a.indexOf(h), 1); }); }
+      if (!d.moved) { const h = hitTest(wp); if (locked(h)) toast(LOCK_MSG); else if (h) mutate(() => { const a = sheet().ents; a.splice(a.indexOf(h), 1); }); }
       return;
     }
     if (d.grabbed) { lastTap = null; return draw(); }
@@ -514,7 +529,9 @@
   function ui() {
     $('btnDone').hidden = !pend.length && !cand; $('btnDone').textContent = pend.length ? '✓ Selesai' : '✕ Batal';
     $('selbar').hidden = !sel;
-    if (sel) $('selInfo').textContent = NAMES[sel.t] || '';
+    if (sel) $('selInfo').textContent = (NAMES[sel.t] || '') + (locked(sel) ? ' 🔒' : '');
+    $('btnLock').hidden = !sel || sel.t !== 'site'; $('btnLock').textContent = sheet().siteLock ? 'Buka kunci' : 'Kunci';
+    $('siteLock').checked = !!sheet().siteLock;
     let r = '';
     if (pend.length && cur && !(tool === 'dim' && pend.length === 2)) {
       const a = pend[0], dx = Math.abs(cur[0] - a[0]), dy = Math.abs(cur[1] - a[1]);
@@ -569,10 +586,11 @@
   $('btnFit').onclick = fit;
   $('btnMenu').onclick = () => { fillLayers(); $('drawer').hidden = false; };
   $('btnClose').onclick = () => { $('drawer').hidden = true; };
-  $('selbar').onclick = e => { const a = e.target.dataset.act; if (a === 'edit') editSel(); else if (a === 'flip') flipSel(); else if (a === 'del') delSel(); };
+  $('selbar').onclick = e => { const a = e.target.dataset.act; if (a === 'lock') setSiteLock(!sheet().siteLock); else if (a === 'edit') editSel(); else if (a === 'flip') flipSel(); else if (a === 'del') delSel(); };
   $('sheetSel').onchange = e => { doc.cur = e.target.value; pend = []; sel = null; save(); fit(); };
   $('snapSel').onchange = e => { doc.set.snap = +e.target.value; save(); draw(); };
   $('ortho').onchange = e => { doc.set.ortho = e.target.checked; save(); };
+  $('siteLock').onchange = e => { pend = []; cand = null; cur = null; setSiteLock(e.target.checked); };
   $('wallJ').onchange = e => { doc.set.wallJ = +e.target.value; save(); draw(); };
   $('wallT').onchange = e => { const n = +e.target.value; if (n > 0) { doc.set.wallT = n; save(); draw(); } };
   $('sheetAdd').onclick = () => { const v = prompt('Nama lembar baru:', 'Lembar ' + (doc.sheets.length + 1)); if (!v) return; mutate(() => { const id = 's' + Date.now(); doc.sheets.push({ id, name: v, ents: [] }); doc.cur = id; }); fillSheets(); fit(); };

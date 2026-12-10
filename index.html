@@ -25,6 +25,7 @@
   <button id="btnDone" hidden>✓ Selesai</button>
   <div id="selbar" hidden>
     <span id="selInfo"></span>
+    <button data-act="lock" id="btnLock" hidden>Kunci</button>
     <button data-act="edit">Ubah</button>
     <button data-act="flip">Balik</button>
     <button data-act="del" class="danger">Hapus</button>
@@ -43,6 +44,7 @@
     </select>
   </label>
   <label class="chk"><input type="checkbox" id="ortho" checked> Ortho</label>
+  <label class="chk" id="siteLockLab" hidden><input type="checkbox" id="siteLock"> Kunci site</label>
   <label id="wallJLab">As
     <select id="wallJ">
       <option value="0" selected>Tengah</option>
@@ -57,6 +59,7 @@
 <nav id="tools">
   <button data-tool="select"><b>⬚</b>Pilih</button>
   <button data-tool="wall"><b>▭</b>Dinding</button>
+  <button data-tool="site"><b>⬡</b>Site</button>
   <button data-tool="line"><b>╱</b>Garis</button>
   <button data-tool="rect"><b>□</b>Kotak</button>
   <button data-tool="door"><b>◜</b>Pintu</button>

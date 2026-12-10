@@ -6,7 +6,7 @@ const G = require(path.join(__dirname, '..', 'dxf.js'));
 
 const layers = [
   ['wall', 'DINDING', 7], ['door', 'PINTU', 2], ['window', 'JENDELA', 4], ['column', 'KOLOM', 6],
-  ['grid', 'AS', 1], ['dim', 'DIMENSI', 3], ['text', 'TEKS', 7], ['line', 'GARIS', 9], ['level', 'LEVEL', 3]
+  ['grid', 'AS', 1], ['dim', 'DIMENSI', 3], ['text', 'TEKS', 7], ['line', 'GARIS', 9], ['level', 'LEVEL', 3], ['site', 'SITE', 30]
 ].map(([key, name, aci]) => ({ key, name, aci, visible: true }));
 
 // Ruangan 4000 x 3000, dinding 150, satu pintu, satu jendela.
@@ -25,7 +25,9 @@ const ents = [
   { t: 'text', p: [1300, 1400], s: 'R. TIDUR', h: 200 },
   { t: 'level', p: [2000, 500], s: '±0.00' },
   { t: 'line', a: [0, -2500], b: [4000, -2500] },
-  { t: 'rect', a: [500, 2000], b: [1500, 2800] }
+  { t: 'rect', a: [500, 2000], b: [1500, 2800] },
+  { t: 'site', a: [-3000, -3000], b: [8000, -3000] },
+  { t: 'site', a: [8000, -3000], b: [7000, 7000] }
 ];
 
 const out = process.argv[2] || path.join(__dirname, 'contoh.dxf');
