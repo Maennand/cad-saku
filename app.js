@@ -75,10 +75,13 @@
 
   /* ---------- keadaan alat ---------- */
   let tool = 'wall', pend = [], cur = null, sel = null, down = null, drag = null;
+  // cand = titik calon (belum dipasang), aim = posisi jari di layar selama menyentuh (untuk kaca pembesar)
+  let cand = null, aim = null, lastTap = null, tapT = 0, holdT = 0, hinted = false;
+  const isDraw = () => tool !== 'select' && tool !== 'erase';
   const ptrs = new Map(); let gest = null, gestLock = false;
 
   function setTool(t) {
-    tool = t; pend = []; cur = null; sel = null;
+    tool = t; pend = []; cur = null; sel = null; cand = null; aim = null; lastTap = null; hinted = false; clearTimeout(tapT); clearTimeout(holdT);
     document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
     draw();
   }
@@ -234,7 +237,8 @@
     const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     gest = { w0: toWorld(mid), d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s0: view.s };
     gestLock = true;
-    if (down && down.started) pend = [];           // batal titik awal yang baru saja dibuat
+    if (down && isDraw()) { cand = down.cand0; cur = pend.length ? cand : null; }   // batal geseran titik calon
+    clearTimeout(tapT); clearTimeout(holdT); aim = null; lastTap = null;
     if (drag && drag.moved) { Object.assign(sel, JSON.parse(drag.orig)); undo.pop(); }
     down = null; drag = null; cur = null;
   }
@@ -246,40 +250,72 @@
     draw();
   }
 
+  function calcCand(wp) {
+    if (tool === 'door' || tool === 'window') return wp.slice();
+    if (tool === 'dim' && pend.length === 2) return snapWorld(wp);
+    if (TWO_PT[tool] && pend.length) return constrain(pend[pend.length - 1], wp);
+    return snapWorld(wp);
+  }
+  function setCand(s, showLoupe) {
+    aim = showLoupe ? s : null;
+    cand = calcCand(toWorld(s)); cur = pend.length ? cand : null;
+    draw();
+  }
+  function confirmCand() {
+    const p = cand; cand = null; cur = null;
+    if (!p) return;
+    if (!TWO_PT[tool]) return placePoint(p);
+    if (!pend.length) { pend = [p]; return; }
+    if (tool === 'dim') {
+      if (pend.length === 1) {
+        if (Math.hypot(p[0] - pend[0][0], p[1] - pend[0][1]) > 1) { pend.push(p); toast('Sekarang tentukan posisi garis dimensi'); }
+      } else {
+        const ax = G.axis(pend[0], pend[1]);
+        let off = (p[0] - pend[0][0]) * ax.n[0] + (p[1] - pend[0][1]) * ax.n[1];
+        if (Math.abs(off) < 50) off = off < 0 ? -500 : 500;
+        const a = pend[0], b = pend[1]; pend = [];
+        add({ t: 'dim', a, b, off });
+      }
+      return;
+    }
+    if (commitTwo(pend[0], p)) pend = CHAIN[tool] ? [p] : [];
+  }
+
   function toolDown(s) {
     const wp = toWorld(s);
-    down = { s, moved: false, started: false };
+    down = { s, last: s, moved: false, live: false, cand0: cand };
+    clearTimeout(tapT); clearTimeout(holdT);
     if (tool === 'select') {
       const h = hitTest(wp);
       if (h && h === sel) drag = { orig: JSON.stringify(sel), w0: wp, moved: false };
       return;
     }
-    if (TWO_PT[tool]) {
-      if (!pend.length) { pend = [snapWorld(wp)]; down.started = true; cur = pend[0]; }
-      else updateCur(wp);
-      draw();
-    }
-  }
-  function updateCur(wp) {
-    if (tool === 'dim' && pend.length === 2) cur = snapWorld(wp);
-    else if (pend.length) cur = constrain(pend[pend.length - 1], wp);
+    if (tool === 'erase') return;
+    // belum ada titik calon: langsung ikuti jari. Sudah ada: tunggu digeser/ditahan, supaya ketuk 2x tidak menggeser titik.
+    if (!cand) { down.live = true; setCand(s, true); }
+    else holdT = setTimeout(() => { if (down && !down.live) { down.live = true; setCand(down.last, true); } }, 230);
   }
   function toolMove(s) {
+    if (!down) return;
     const wp = toWorld(s);
-    if (down && Math.hypot(s[0] - down.s[0], s[1] - down.s[1]) > 8) down.moved = true;
+    down.last = s;
+    if (Math.hypot(s[0] - down.s[0], s[1] - down.s[1]) > 8) down.moved = true;
     if (tool === 'select') {
-      if (drag && down && down.moved) {
+      if (drag && down.moved) {
         if (!drag.moved) { undo.push(JSON.stringify(doc.sheets)); redo = []; drag.moved = true; }
         const g = doc.set.snap, d = [Math.round((wp[0] - drag.w0[0]) / g) * g, Math.round((wp[1] - drag.w0[1]) / g) * g];
         moveEnt(sel, JSON.parse(drag.orig), d); draw();
       }
       return;
     }
-    if (TWO_PT[tool] && pend.length) { updateCur(wp); draw(); }
+    if (tool === 'erase') return;
+    if (down.moved) down.live = true;
+    if (down.live) setCand(s, true);
   }
   function toolUp(s) {
     const wp = toWorld(s), d = down; down = null;
-    if (!d) return;
+    clearTimeout(holdT); aim = null;
+    if (!d) return draw();
     if (tool === 'select') {
       if (drag && drag.moved) save(); else sel = hitTest(wp);
       drag = null; return draw();
@@ -288,23 +324,19 @@
       if (!d.moved) { const h = hitTest(wp); if (h) mutate(() => { const a = sheet().ents; a.splice(a.indexOf(h), 1); }); }
       return;
     }
-    if (!TWO_PT[tool]) { if (!d.moved) placePoint(wp); return; }
-    if (d.started && !d.moved) return draw();        // mode ketuk-ketuk: tunggu titik berikutnya
-    updateCur(wp);
-    if (tool === 'dim') {
-      if (pend.length === 1) {
-        if (Math.hypot(cur[0] - pend[0][0], cur[1] - pend[0][1]) > 1) { pend.push(cur); toast('Ketuk posisi garis dimensi'); }
-      } else {
-        const ax = G.axis(pend[0], pend[1]);
-        let off = (cur[0] - pend[0][0]) * ax.n[0] + (cur[1] - pend[0][1]) * ax.n[1];
-        if (Math.abs(off) < 50) off = off < 0 ? -500 : 500;
-        const a = pend[0], b = pend[1]; pend = []; cur = null;
-        add({ t: 'dim', a, b, off });
-      }
+    const now = performance.now();
+    const tap = !d.moved && !(d.live && d.cand0);      // ketukan singkat, bukan geser/tahan
+    if (tap && lastTap && now - lastTap.t < 420 && Math.hypot(s[0] - lastTap.s[0], s[1] - lastTap.s[1]) < 45) {
+      cand = lastTap.cand; lastTap = null;            // ketuk 2x: pasang titik calon
+      confirmCand();
       return draw();
     }
-    const a = pend[0], b = cur;
-    if (commitTwo(a, b)) { pend = CHAIN[tool] ? [b] : []; cur = CHAIN[tool] ? b : null; }
+    if (tap) {
+      lastTap = { t: now, s, cand: d.cand0 || cand };
+      // ketuk sekali di tempat lain: pindahkan titik calon ke sana (ditunda sebentar, menunggu ketukan kedua)
+      if (d.cand0) tapT = setTimeout(() => { lastTap = null; setCand(s, false); }, 330);
+    } else lastTap = null;
+    if (cand && !hinted) { hinted = true; toast('Geser untuk atur posisi, ketuk 2x untuk pasang'); }
     draw();
   }
 
@@ -319,14 +351,14 @@
     if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, s);
     if (gest && ptrs.size >= 2) return doGest();
     if (gestLock) return;
-    if (ptrs.size === 1 || (ptrs.size === 0 && pend.length)) toolMove(s);
+    if (ptrs.size === 1) toolMove(s);
   });
   function ptrEnd(e) {
     const had = ptrs.delete(e.pointerId);
     if (ptrs.size < 2) gest = null;
     if (gestLock) { if (ptrs.size === 0) gestLock = false; return; }
     if (had && e.type === 'pointerup') toolUp(pos(e));
-    else { down = null; drag = null; }
+    else { down = null; drag = null; aim = null; clearTimeout(holdT); draw(); }
   }
   cv.addEventListener('pointerup', ptrEnd);
   cv.addEventListener('pointercancel', ptrEnd);
@@ -390,10 +422,7 @@
     if (tool === 'grid') return [{ t: 'grid', a, b, label: '?' }];
     return [{ t: 'line', a, b }];
   }
-  function draw() {
-    if (!W) return;
-    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    ctx.fillStyle = '#16181c'; ctx.fillRect(0, 0, W, H);
+  function scene() {
     drawGrid();
     const ents = sheet().ents, all = G.sheetPrims(ents);
     const vis = k => { const l = layer(k); return !l || l.visible; };
@@ -416,13 +445,41 @@
     const pv = previewEnts();
     if (pv.length) { ctx.globalAlpha = 0.85; drawPrims(G.sheetPrims(pv), ACCENT, 1.6); ctx.globalAlpha = 1; }
     for (const p of pend) { const s = toScr(p); ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(s[0], s[1], 4, 0, 7); ctx.fill(); }
-    if (cur && pend.length) { const s = toScr(cur); ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(s[0], s[1], 7, 0, 7); ctx.stroke(); }
+    if (cand) {                                        // titik calon: tanda silang + lingkaran
+      const s = toScr(cand);
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(s[0] - 18, s[1]); ctx.lineTo(s[0] - 5, s[1]); ctx.moveTo(s[0] + 5, s[1]); ctx.lineTo(s[0] + 18, s[1]);
+      ctx.moveTo(s[0], s[1] - 18); ctx.lineTo(s[0], s[1] - 5); ctx.moveTo(s[0], s[1] + 5); ctx.lineTo(s[0], s[1] + 18);
+      ctx.stroke();
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s[0], s[1], 7, 0, 7); ctx.stroke();
+    }
+  }
+  /* kaca pembesar: muncul di atas jari selama menyentuh, supaya titik yang tertutup jari tetap kelihatan */
+  function loupe() {
+    const R = 64, Z = 2;
+    let c = [aim[0], aim[1] - 130];
+    if (c[1] - R < 6) c = [aim[0] + (aim[0] < W / 2 ? 140 : -140), aim[1] - 10];
+    c[0] = Math.max(R + 6, Math.min(W - R - 6, c[0])); c[1] = Math.max(R + 6, Math.min(H - R - 6, c[1]));
+    ctx.save();
+    ctx.beginPath(); ctx.arc(c[0], c[1], R, 0, 7); ctx.clip();
+    ctx.fillStyle = '#16181c'; ctx.fillRect(c[0] - R, c[1] - R, R * 2, R * 2);
+    ctx.translate(c[0], c[1]); ctx.scale(Z, Z); ctx.translate(-aim[0], -aim[1]);
+    scene();
+    ctx.restore();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(c[0], c[1], R, 0, 7); ctx.stroke();
+  }
+  function draw() {
+    if (!W) return;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.fillStyle = '#16181c'; ctx.fillRect(0, 0, W, H);
+    scene();
+    if (aim && cand) loupe();
     ui();
   }
 
   /* ---------- UI ---------- */
   function ui() {
-    $('btnDone').hidden = !pend.length;
+    $('btnDone').hidden = !pend.length && !cand; $('btnDone').textContent = pend.length ? '✓ Selesai' : '✕ Batal';
     $('selbar').hidden = !sel;
     if (sel) $('selInfo').textContent = NAMES[sel.t] || '';
     let r = '';
@@ -430,6 +487,7 @@
       const a = pend[0], dx = Math.abs(cur[0] - a[0]), dy = Math.abs(cur[1] - a[1]);
       r = tool === 'rect' ? Math.round(dx) + ' × ' + Math.round(dy) : 'L ' + Math.round(Math.hypot(dx, dy));
     } else if (sel && sel.a && sel.b && sel.t !== 'rect') r = 'L ' + Math.round(Math.hypot(sel.b[0] - sel.a[0], sel.b[1] - sel.a[1]));
+    else if (cand && isDraw()) r = 'X ' + Math.round(cand[0]) + '  Y ' + Math.round(cand[1]);
     $('readout').textContent = r;
   }
   let toastT = 0;
@@ -472,7 +530,7 @@
   }
 
   document.querySelectorAll('#tools button').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-  $('btnDone').onclick = () => { pend = []; cur = null; draw(); };
+  $('btnDone').onclick = () => { pend = []; cur = null; cand = null; lastTap = null; clearTimeout(tapT); draw(); };
   $('btnUndo').onclick = () => step(undo, redo);
   $('btnRedo').onclick = () => step(redo, undo);
   $('btnFit').onclick = fit;
