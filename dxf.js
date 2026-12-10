@@ -14,25 +14,48 @@
     return { u, n: [-u[1], u[0]], L };
   }
 
-  /* Dinding: tiap dinding jadi persegi panjang, dipotong di bukaan pintu/jendela,
-     dan diperpanjang setengah tebal di sudut supaya pojoknya rapat. */
+  /* Dinding: tiap dinding jadi segi empat yang dipotong di bukaan pintu/jendela.
+     Di sudut tempat tepat dua dinding bertemu (siku maupun miring), ujungnya dipotong serong (miter)
+     sehingga garis luar dan dalam menyambung terus tanpa garis sambungan.
+     Di pertemuan tiga dinding atau lebih, ujung diperpanjang setengah tebal seperti sebelumnya. */
   function wallPrims(ents) {
-    const walls = ents.filter(e => e.t === 'wall');
+    const walls = ents.filter(e => e.t === 'wall' && axis(e.a, e.b).L >= 0.5);
     const ops = ents.filter(e => e.t === 'door' || e.t === 'window');
     const out = [];
+    // potongan serong di satu ujung: p = titik sudut, d = arah dinding ini menjauhi p.
+    // Hasil: jarak sepanjang d untuk sisi kiri dan kanan (dilihat searah d), atau null bila tidak bisa.
+    function miter(w, p, d, o) {
+      const od = near(o.a, p) ? axis(o.a, o.b).u : axis(o.b, o.a).u;
+      const cr = d[0] * od[1] - d[1] * od[0];
+      if (Math.abs(cr) < 0.05) return null;                         // hampir sejajar
+      const hw = w.th / 2, ho = o.th / 2, nl = [-d[1], d[0]], on = [-od[1], od[0]];
+      const hit = (sw, so) => {                                     // garis sisi dinding ini x garis sisi dinding lawan
+        const A = at(p, nl, sw * hw), B = at(p, on, so * ho), v = sub(B, A);
+        return (v[0] * od[1] - v[1] * od[0]) / cr;
+      };
+      const tl = hit(1, -1), tr = hit(-1, 1), lim = 6 * Math.max(hw, ho);
+      if (Math.abs(tl) > lim || Math.abs(tr) > lim) return null;    // sudut terlalu lancip
+      return [tl, tr];
+    }
     for (const w of walls) {
-      const { u, n, L } = axis(w.a, w.b);
-      if (L < 0.5) continue;
-      const ext = [0, 0];
-      [w.a, w.b].forEach((p, i) => {
-        for (const o of walls) {
-          if (o === w || !(near(o.a, p) || near(o.b, p))) continue;
-          const g = axis(o.a, o.b);
-          if (Math.abs(u[0] * g.u[1] - u[1] * g.u[0]) < 0.05) continue; // sejajar: tidak perlu
-          ext[i] = Math.max(ext[i], o.th / 2);
+      const { u, n, L } = axis(w.a, w.b), h = w.th / 2;
+      // per ujung: posisi sisi kiri (+n) dan kanan (-n) sepanjang u, dan apakah ujungnya ditutup garis
+      const end = [w.a, w.b].map((p, k) => {
+        const others = walls.filter(o => o !== w && (near(o.a, p) || near(o.b, p)));
+        const base = k ? L : 0, sg = k ? -1 : 1;
+        if (others.length === 1) {
+          const m = miter(w, p, k ? [-u[0], -u[1]] : u, others[0]);
+          // di ujung b arah keluar berlawanan dengan u, jadi kiri/kanan tertukar
+          if (m) return k ? { l: L - m[1], r: L - m[0], cap: false } : { l: m[0], r: m[1], cap: false };
         }
+        let ext = 0;
+        for (const o of others) {
+          const g = axis(o.a, o.b);
+          if (Math.abs(u[0] * g.u[1] - u[1] * g.u[0]) >= 0.05) ext = Math.max(ext, o.th / 2);
+        }
+        return { l: base - sg * ext, r: base - sg * ext, cap: true };
       });
-      let segs = [[-ext[0], L + ext[1]]];
+      let segs = [[0, L]];
       const wang = Math.atan2(u[1], u[0]);
       for (const o of ops) {
         const v = sub(o.p, w.a), al = dot(v, u), pe = Math.abs(dot(v, n));
@@ -42,11 +65,17 @@
         segs = segs.flatMap(([s, e]) =>
           (c1 <= s || c0 >= e) ? [[s, e]] : [[s, c0], [c1, e]].filter(x => x[1] - x[0] > 0.5));
       }
-      const h = w.th / 2;
       for (const [s, e] of segs) {
-        const p0 = at(w.a, u, s), p1 = at(w.a, u, e);
-        out.push({ k: 'poly', closed: true, fill: true, layer: 'wall',
-          pts: [at(p0, n, h), at(p1, n, h), at(p1, n, -h), at(p0, n, -h)] });
+        const s0 = s === 0 ? end[0] : { l: s, r: s, cap: true };
+        const s1 = e === L ? end[1] : { l: e, r: e, cap: true };
+        const pts = [at(at(w.a, u, s0.l), n, h), at(at(w.a, u, s1.l), n, h), at(at(w.a, u, s1.r), n, -h), at(at(w.a, u, s0.r), n, -h)];
+        if (s0.cap && s1.cap) { out.push({ k: 'poly', closed: true, fill: true, layer: 'wall', pts }); continue; }
+        // ada ujung yang menyambung: isi tanpa garis keliling + garis sisi saja
+        out.push({ k: 'poly', closed: true, fill: true, mask: true, layer: 'wall', pts });
+        out.push({ k: 'line', a: pts[0], b: pts[1], layer: 'wall', edge: true });
+        out.push({ k: 'line', a: pts[3], b: pts[2], layer: 'wall', edge: true });
+        if (s0.cap) out.push({ k: 'line', a: pts[0], b: pts[3], layer: 'wall', edge: true });
+        if (s1.cap) out.push({ k: 'line', a: pts[1], b: pts[2], layer: 'wall', edge: true });
       }
     }
     return out;
@@ -202,6 +231,7 @@
 
     w(0, 'SECTION'); w(2, 'ENTITIES');
     for (const p of sheetPrims(sheet.ents)) {
+      if (p.mask) continue;                           // isi dinding saja, garisnya ditulis terpisah
       const ly = lname[p.layer] || '0';
       if (p.k === 'line') {
         w(0, 'LINE'); w(8, ly); if (p.lt) w(6, p.lt);

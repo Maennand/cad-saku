@@ -463,12 +463,12 @@
     for (const key of ['wall', 'column']) {
       const ps = all.filter(p => p.fill && p.layer === key); if (!ps.length || !vis(key)) continue;
       const col = ACI[layer(key).aci];
-      ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.lineJoin = 'miter'; ctx.beginPath(); ps.forEach(path); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath(); ps.filter(p => !p.mask).forEach(path); all.filter(p => p.edge && p.layer === key).forEach(path); ctx.stroke(); ctx.lineCap = 'butt';
       ctx.fillStyle = key === 'wall' ? '#2c3038' : '#3a3340'; ctx.beginPath(); ps.forEach(path); ctx.fill();
     }
     for (const ly of doc.layers) {
       if (!ly.visible) continue;
-      const ps = all.filter(p => !p.fill && p.layer === ly.key);
+      const ps = all.filter(p => !p.fill && !p.edge && p.layer === ly.key);
       if (ps.length) drawPrims(ps, ACI[ly.aci], 1.3);
     }
     if (sel && ents.includes(sel)) {
